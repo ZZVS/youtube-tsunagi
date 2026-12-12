@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube つなぎ合わせ</title>
+<style>
+/* 左にプレーヤー、右に区間の並び。スタートページと同じカード風 */
+:root {
+  --bg: #f3f4f6; --card: #ffffff; --fg: #1d2330; --muted: #667085; --line: #e2e5ea;
+  --accent: #c4161c; --now: #fff1f0; --bad: #c2362f;
+  --font: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --r: 14px; --shadow: 0 1px 2px rgba(20,30,50,.06), 0 4px 14px rgba(20,30,50,.05);
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #14171c; --card: #1d2128; --fg: #e8ebf0; --muted: #98a2b3; --line: #2d333d; --accent: #ff6b6b; --now: #3a2224; --bad: #ef7a72;
+  color-scheme: dark; --shadow: 0 1px 2px rgba(0,0,0,.4);
+} }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.msg { pointer-events: none; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font); }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 18px; }
+.sub { color: var(--muted); font-size: 13px; }
+.sp { flex: 1; }
+.main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 12px; min-width: 0; }
+.card h2 { margin: 0 0 8px; font-size: 14px; }
+.player { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+.player > div, .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+.msg { position: absolute; inset: 0; display: grid; place-items: center; color: #ddd; padding: 20px; text-align: center; }
+.ctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.now { font-size: 13px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.now b { color: var(--fg); }
+button, select { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button[disabled] { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-width: 0; }
+.rows { display: flex; flex-direction: column; gap: 6px; }
+.row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid var(--line); }
+.row.cur { background: var(--now); border-color: var(--accent); }
+.row .n { font-weight: 700; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.row .t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .r { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .b { display: flex; gap: 4px; }
+.row .b button { padding: 2px 8px; font-size: 12px; }
+.add { display: grid; grid-template-columns: minmax(0, 1fr) 80px 80px auto; gap: 6px; margin-top: 10px; }
+@media (max-width: 520px) { .add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .add input:first-child { grid-column: 1 / -1; } }
+.sets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.total { font-variant-numeric: tabular-nums; font-size: 13px; }
+.note { font-size: 12px; color: var(--muted); }
+.err { color: var(--bad); font-size: 12px; min-height: 1em; }
+.confirm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>YouTube つなぎ合わせ</h1>
+    <span class="sub">決めた区間だけを、順番に続けて流す（動画は落とさず、YouTube のプレーヤーで流す）</span>
+    <span class="sp"></span>
+    <div class="sets">
+      <label for="setSel" class="note">セット</label>
+      <select id="setSel"></select>
+      <button id="share">セットを URL にする</button>
+      <button id="setNew">別の名前で残す</button>
+      <button id="setDel" class="danger">このセットを消す</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <section class="card">
+      <div class="player"><div id="yt"></div><div class="msg" id="pmsg">プレーヤーを読んでいます…</div></div>
+      <div class="ctl">
+        <button class="pri" id="playAll">▶ 最初から流す</button>
+        <button id="prev">⏮ 前</button>
+        <button id="next">次 ⏭</button>
+        <span class="sp"></span>
+        <span class="total" id="total"></span>
+      </div>
+      <div class="now" id="now">まだ流していません。</div>
+      <div class="err" id="perr"></div>
+    </section>
+
+    <section class="card">
+      <h2>区間の並び</h2>
+      <div class="rows" id="rows"></div>
+      <form class="add" id="addForm" autocomplete="off">
+        <input id="aUrl" placeholder="YouTube の URL（t= 付きなら開始もそれ）" aria-label="URL">
+        <input id="aStart" placeholder="開始 0:00" aria-label="開始">
+        <input id="aEnd" placeholder="終了（空＝最後）" aria-label="終了">
+        <button class="pri" type="submit">足す</button>
+      </form>
+      <div class="err" id="aerr"></div>
+      <p class="note">時間は 2:54・1:02:03・174（秒）のどれでも。並びとセットはこのブラウザに残ります。ほかの PC・スマホで使うときは「セットを URL にする」で URL をコピーして開いてください。</p>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const KEY = 'yt-tsunagi-pub-v1';
+  const DEFAULT = { cur: 'セット 1', sets: { 'セット 1': [] }, titles: {}, durs: {} };
+  let st;
+  try { st = JSON.parse(localStorage.getItem(KEY)) || DEFAULT; } catch (_) { st = DEFAULT; }
+  if (!st.sets || !Object.keys(st.sets).length) st = DEFAULT;
+  st.titles = st.titles || {}; st.durs = st.durs || {};
+  if (!st.sets[st.cur]) st.cur = Object.keys(st.sets)[0];
+  // 並びを URL にする形：#s=ID.開始.終了~ID.開始.終了（終了が空なら最後まで）。# の後ろはサーバーに送られない
+  const toHash = (L) => '#s=' + L.map((r) => r.id + '.' + (r.start || 0) + '.' + (r.end != null ? r.end : '')).join('~');
+  const fromHash = () => {
+    const m = location.hash.match(/^#s=([\w.~-]*)$/); if (!m) return null;
+    const L = m[1].split('~').filter(Boolean).map((x) => { const p = x.split('.'); return { id: p[0], start: +p[1] || 0, end: p[2] ? +p[2] : null }; })
+      .filter((r) => /^[\w-]{11}$/.test(r.id) && r.start >= 0 && (r.end == null || r.end > r.start));
+    return L.length ? L : null;
+  };
+  {
+    const fromUrl = fromHash();
+    if (fromUrl) {
+      const same = Object.keys(st.sets).find((k) => JSON.stringify(st.sets[k].map((r) => [r.id, r.start || 0, r.end])) === JSON.stringify(fromUrl.map((r) => [r.id, r.start, r.end])));
+      if (same) st.cur = same;
+      else { let n = 'URL から開いたセット', k = 2; while (st.sets[n]) n = 'URL から開いたセット ' + k++; st.sets[n] = fromUrl; st.cur = n; }
+    }
+  }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {} };
+  const list = () => st.sets[st.cur];
+
+  // ---- 時間 ----
+  const parseT = (s) => {
+    s = String(s || '').trim(); if (!s) return null;
+    if (/^\d+$/.test(s)) return +s;
+    const m = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/); if (m && (m[1] || m[2] || m[3])) return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+    const p = s.split(':').map(Number); if (p.some(isNaN)) return NaN;
+    return p.reduce((a, x) => a * 60 + x, 0);
+  };
+  const fmt = (x) => { if (x == null || isNaN(x)) return '?'; x = Math.round(x); const h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), s = x % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+  const parseUrl = (u) => {
+    u = String(u || '').trim();
+    if (/^[\w-]{11}$/.test(u)) return { id: u, t: null };
+    try {
+      const x = new URL(u); let id = '';
+      if (/youtu\.be$/.test(x.hostname)) id = x.pathname.slice(1, 12);
+      else if (x.searchParams.get('v')) id = x.searchParams.get('v');
+      else { const m = x.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/); if (m) id = m[1]; }
+      if (!/^[\w-]{11}$/.test(id)) return null;
+      const t = x.searchParams.get('t') || x.searchParams.get('start');
+      return { id, t: t ? parseT(t.replace(/s$/, 's')) : null };
+    } catch (_) { return null; }
+  };
+  const segLen = (r) => { const end = r.end != null ? r.end : st.durs[r.id]; return end != null ? Math.max(0, end - (r.start || 0)) : null; };
+
+  // ---- 並び ----
+  let curIdx = -1;
+  function renderSets() {
+    const sel = $('#setSel');
+    sel.replaceChildren(...Object.keys(st.sets).map((k) => new Option(k, k, false, k === st.cur)));
+    $('#setDel').disabled = Object.keys(st.sets).length < 2;
+  }
+  function render() {
+    const L = list();
+    $('#rows').replaceChildren(...L.map((r, i) => {
+      const row = document.createElement('div'); row.className = 'row' + (i === curIdx ? ' cur' : '');
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+      const mid = document.createElement('div'); mid.style.minWidth = '0';
+      const t = document.createElement('div'); t.className = 't'; t.textContent = st.titles[r.id] || r.id; t.title = 'https://www.youtube.com/watch?v=' + r.id;
+      const rr = document.createElement('div'); rr.className = 'r';
+      rr.textContent = (r.start || r.end != null ? fmt(r.start || 0) + '〜' + (r.end != null ? fmt(r.end) : '最後') : '全部') + '（' + fmt(segLen(r)) + '）';
+      mid.append(t, rr);
+      const b = document.createElement('div'); b.className = 'b';
+      const btn = (txt, fn, lab, dis) => { const x = document.createElement('button'); x.textContent = txt; x.setAttribute('aria-label', lab); x.disabled = !!dis; x.addEventListener('click', fn); return x; };
+      b.append(
+        btn('▶', () => playFrom(i), 'ここから流す'),
+        btn('↑', () => { [L[i - 1], L[i]] = [L[i], L[i - 1]]; if (curIdx === i) curIdx--; else if (curIdx === i - 1) curIdx++; save(); render(); }, '上へ', i === 0),
+        btn('↓', () => { [L[i + 1], L[i]] = [L[i], L[i + 1]]; if (curIdx === i) curIdx++; else if (curIdx === i + 1) curIdx--; save(); render(); }, '下へ', i === L.length - 1),
+        btn('×', () => { L.splice(i, 1); if (curIdx >= L.length) curIdx = -1; save(); render(); }, '消す'),
+      );
+      row.append(n, mid, b); return row;
+    }));
+    if (!L.length) { const e = document.createElement('p'); e.className = 'note'; e.textContent = 'まだ区間がありません。下の欄に YouTube の URL と、開始・終了の時間を入れて「足す」を押してください。並べた区間が順番に続けて流れます。'; $('#rows').replaceChildren(e); }
+    const lens = L.map(segLen), known = lens.filter((x) => x != null);
+    $('#total').textContent = L.length + ' 本・合計 ' + fmt(known.reduce((a, x) => a + x, 0)) + (known.length < L.length ? ' ＋（長さが分からない分 ' + (L.length - known.length) + ' 本）' : '');
+    $('#prev').disabled = curIdx <= 0; $('#next').disabled = curIdx < 0 || curIdx >= L.length - 1;
+  }
+
+  $('#addForm').addEventListener('submit', (e) => {
+    e.preventDefault(); $('#aerr').textContent = '';
+    const u = parseUrl($('#aUrl').value);
+    if (!u) { $('#aerr').textContent = 'YouTube の動画の URL を入れてください（watch?v=… か youtu.be/…）。'; return; }
+    let s = parseT($('#aStart').value), en = parseT($('#aEnd').value);
+    if (s == null) s = u.t || 0;
+    if (isNaN(s) || (en != null && isNaN(en))) { $('#aerr').textContent = '時間は 2:54 か 174 の形で入れてください。'; return; }
+    if (en != null && en <= s) { $('#aerr').textContent = '終了は開始より後にしてください。'; return; }
+    list().push({ id: u.id, start: s, end: en });
+    $('#aUrl').value = ''; $('#aStart').value = ''; $('#aEnd').value = '';
+    save(); render(); fetchTitle(u.id);
+  });
+
+  $('#share').addEventListener('click', () => {
+    const L = list();
+    if (!L.length) { $('#aerr').textContent = '並びが空です。先に区間を足してください。'; return; }
+    const url = location.origin + location.pathname + toHash(L);
+    history.replaceState(null, '', toHash(L));
+    const done = () => { $('#aerr').textContent = ''; $('#now').textContent = 'この並びの URL をコピーしました。ほかの PC・スマホで開くと同じ並びが出ます。'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, () => { $('#now').textContent = 'コピーできませんでした。アドレス欄の URL を使ってください。'; });
+    else $('#now').textContent = 'アドレス欄の URL を使ってください。';
+  });
+  $('#setSel').addEventListener('change', (e) => { st.cur = e.target.value; curIdx = -1; save(); renderSets(); render(); });
+  $('#setNew').addEventListener('click', () => {
+    const box = document.createElement('form'); box.className = 'confirm';
+    const inp = Object.assign(document.createElement('input'), { placeholder: 'セットの名前', id: 'newSetName' });
+    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'pri', textContent: '残す' });
+    const no = Object.assign(document.createElement('button'), { type: 'button', textContent: 'やめる' });
+    box.append(inp, ok, no); $('.sets').after(box); inp.focus();
+    no.addEventListener('click', () => box.remove());
+    box.addEventListener('submit', (e) => { e.preventDefault(); const n = inp.value.trim(); if (!n) return; st.sets[n] = JSON.parse(JSON.stringify(list())); st.cur = n; save(); renderSets(); render(); box.remove(); });
+  });
+  $('#setDel').addEventListener('click', () => {
+    const box = document.createElement('div'); box.className = 'confirm';
+    const yes = Object.assign(document.createElement('button'), { className: 'danger', textContent: '消す' });
+    const no = Object.assign(document.createElement('button'), { textContent: '残す' });
+    box.append(document.createTextNode('「' + st.cur + '」を消します。'), yes, no); $('.sets').after(box);
+    no.addEventListener('click', () => box.remove());
+    yes.addEventListener('click', () => { delete st.sets[st.cur]; st.cur = Object.keys(st.sets)[0]; curIdx = -1; save(); renderSets(); render(); box.remove(); });
+  });
+
+  // 題（oEmbed。読めなくても動く）
+  function fetchTitle(id) {
+    if (st.titles[id]) return;
+    fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id))
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.title) { st.titles[id] = j.title; save(); render(); } }).catch(() => {});
+  }
+
+  // ---- プレーヤー ----
+  let player = null, ready = false, advancing = false;
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('yt', {
+      playerVars: Object.assign({ rel: 0, playsinline: 1 }, location.protocol.startsWith('http') ? { origin: location.origin } : {}),
+      events: {
+        onReady: () => { ready = true; $('#pmsg').textContent = '「▶ 最初から流す」か、行の ▶ を押してください。'; },
+        onStateChange: (e) => {
+          if (e.data === YT.PlayerState.PLAYING) {
+            $('#pmsg').hidden = true;
+            const r = list()[curIdx];
+            if (r) { const d = player.getDuration(); if (d && !st.durs[r.id]) { st.durs[r.id] = Math.round(d); save(); render(); } }
+            const vd = player.getVideoData && player.getVideoData(); if (r && vd && vd.title && !st.titles[r.id]) { st.titles[r.id] = vd.title; save(); render(); }
+          }
+          if (e.data === YT.PlayerState.ENDED) goNext();
+        },
+        onError: (e) => {
+          const why = { 2: 'URL が正しくない', 5: 'このプレーヤーで流せない', 100: '動画が見つからない（消された・非公開）', 101: '持ち主が埋め込みを許していない', 150: '持ち主が埋め込みを許していない', 153: 'ブラウザがこのページの場所（file://）を YouTube に伝えられない' }[e.data] || ('エラー ' + e.data);
+          $('#perr').textContent = (curIdx + 1) + ' 本目を流せませんでした：' + why + '。3 秒後に次へ進みます。';
+          setTimeout(goNext, 3000);
+        },
+      },
+    });
+  };
+  function playFrom(i) {
+    const L = list(); if (!L[i]) return;
+    if (!ready) { $('#perr').textContent = 'プレーヤーがまだ読めていません。ネットにつながっているか見てください。'; return; }
+    curIdx = i; $('#perr').textContent = '';
+    const r = L[i];
+    const o = { videoId: r.id, startSeconds: r.start || 0 }; if (r.end != null) o.endSeconds = r.end;
+    player.loadVideoById(o);
+    $('#now').replaceChildren(document.createTextNode('いま流しているのは '), Object.assign(document.createElement('b'), { textContent: (i + 1) + ' / ' + L.length + ' 本目' }), document.createTextNode('：' + (st.titles[r.id] || r.id) + '（' + fmt(r.start || 0) + '〜' + (r.end != null ? fmt(r.end) : '最後') + '）'));
+    render();
+  }
+  function goNext() {
+    if (advancing) return; advancing = true; setTimeout(() => { advancing = false; }, 800);
+    const L = list();
+    if (curIdx >= 0 && curIdx < L.length - 1) playFrom(curIdx + 1);
+    else { $('#now').textContent = '最後まで流しました（' + L.length + ' 本）。'; curIdx = -1; render(); }
+  }
+  $('#playAll').addEventListener('click', () => playFrom(0));
+  $('#next').addEventListener('click', () => { if (curIdx < list().length - 1) playFrom(curIdx + 1); });
+  $('#prev').addEventListener('click', () => { if (curIdx > 0) playFrom(curIdx - 1); });
+
+  const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api';
+  tag.onerror = () => { $('#pmsg').textContent = 'YouTube のプレーヤーを読めませんでした。ネットにつながっているか見てください。'; };
+  document.head.append(tag);
+
+  renderSets(); render();
+  list().forEach((r) => fetchTitle(r.id));
+})();
+</script>
+</body>
+</html>
