@@ -141,6 +141,8 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       else { let n = 'URL から開いたセット', k = 2; while (st.sets[n]) n = 'URL から開いたセット ' + k++; st.sets[n] = fromUrl; st.cur = n; }
     }
   }
+  // アドレス欄に別のセットの URL を貼って Enter したとき（ページは読み直されない）→ 読み直して、そのセットを開く
+  window.addEventListener('hashchange', () => { if (fromHash()) location.reload(); });
   const save = () => {
     try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {}
     try { const L = st.sets[st.cur]; history.replaceState(null, '', L && L.length ? toHash(L) : location.pathname); } catch (_) {}
@@ -226,6 +228,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
     if (!L.length) { const e = document.createElement('p'); e.className = 'note'; e.textContent = 'まだ区間がありません。下の欄に YouTube の URL と、開始・終了の時間を入れて「足す」を押してください。並べた区間が順番に続けて流れます。'; $('#rows').replaceChildren(e); }
     const lens = L.map(segLen), known = lens.filter((x) => x != null);
     $('#total').textContent = L.length + ' 本・合計 ' + fmt(known.reduce((a, x) => a + x, 0)) + (known.length < L.length ? ' ＋（長さが分からない分 ' + (L.length - known.length) + ' 本）' : '');
+    cueFirst();
     $('#prev').disabled = curIdx <= 0; $('#next').disabled = curIdx < 0 || curIdx >= L.length - 1;
   }
 
@@ -278,21 +281,48 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
   }
 
   // ---- プレーヤー ----
-  let player = null, ready = false, advancing = false;
+  // 開いた直後は動画の中の ▶ が効かなかった → 止まっているときは最初の区間を cueVideoById で用意しておく（Mimas の cueFirst と同じ。2026/12/12）
+  let player = null, ready = false, advancing = false, cued = -1, cuedKey = '', pendingPlay = -1;
+  const segOpt = (r) => { const o = { videoId: r.id, startSeconds: r.start || 0 }; if (r.end != null) o.endSeconds = r.end; return o; };
+  function cueFirst() {
+    if (!ready || curIdx >= 0) return;
+    const L = list(); if (!L.length) { cued = -1; cuedKey = ''; return; }
+    const key = st.cur + '|' + L[0].id + '.' + (L[0].start || 0) + '.' + L[0].end;
+    if (key === cuedKey) return;
+    cued = 0; cuedKey = key;
+    player.cueVideoById(segOpt(L[0])); player.setVolume(volOf(L[0]));
+    $('#pmsg').hidden = true;
+  }
+  function showNow(i) {
+    const L = list(), r = L[i]; if (!r) return;
+    $('#now').replaceChildren(document.createTextNode('いま流しているのは '), Object.assign(document.createElement('b'), { textContent: (i + 1) + ' / ' + L.length + ' 本目' }), document.createTextNode('：' + (st.titles[r.id] || r.id) + '（' + fmt(r.start || 0) + '〜' + (r.end != null ? fmt(r.end) : '最後') + '）'));
+  }
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('yt', {
       playerVars: Object.assign({ rel: 0, playsinline: 1 }, location.protocol.startsWith('http') ? { origin: location.origin } : {}),
       events: {
-        onReady: () => { ready = true; $('#pmsg').textContent = '「▶ 最初から流す」か、行の ▶ を押してください。'; },
+        onReady: () => {
+          ready = true; $('#pmsg').textContent = '「▶ 最初から流す」か、行の ▶ を押してください。';
+          if (pendingPlay >= 0) { const i = pendingPlay; pendingPlay = -1; playFrom(i); } else cueFirst();
+        },
         onStateChange: (e) => {
           if (e.data === YT.PlayerState.PLAYING) {
             $('#pmsg').hidden = true;
+            // 用意しておいた最初の区間を、動画の中の ▶ で流し始めたとき
+            if (curIdx < 0 && cued >= 0) { curIdx = cued; cued = -1; cuedKey = ''; $('#perr').textContent = ''; showNow(curIdx); render(); }
             const r = list()[curIdx];
             if (r) player.setVolume(volOf(r));
             if (r) { const d = player.getDuration(); if (d && !st.durs[r.id]) { st.durs[r.id] = Math.round(d); save(); render(); } }
             const vd = player.getVideoData && player.getVideoData(); if (r && vd && vd.title && !st.titles[r.id]) { st.titles[r.id] = vd.title; save(); render(); }
           }
-          if (e.data === YT.PlayerState.ENDED) goNext();
+          if (e.data === YT.PlayerState.ENDED) {
+            // 前の動画の「終わった」が遅れて届くことがある（Mimas で区間を飛ばした）→ 今の動画で、終わりの近くのときだけ次へ
+            const r = list()[curIdx]; if (!r) return;
+            const vd = player.getVideoData && player.getVideoData();
+            if (vd && vd.video_id && vd.video_id !== r.id) return;
+            if (r.end != null && player.getCurrentTime() < r.end - 1.5) return;
+            goNext();
+          }
         },
         onError: (e) => {
           const why = { 2: 'URL が正しくない', 5: 'このプレーヤーで流せない', 100: '動画が見つからない（消された・非公開）', 101: '持ち主が埋め込みを許していない', 150: '持ち主が埋め込みを許していない', 153: 'ブラウザがこのページの場所（file://）を YouTube に伝えられない' }[e.data] || ('エラー ' + e.data);
@@ -304,20 +334,19 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
   };
   function playFrom(i) {
     const L = list(); if (!L[i]) return;
-    if (!ready) { $('#perr').textContent = 'プレーヤーがまだ読めていません。ネットにつながっているか見てください。'; return; }
-    curIdx = i; $('#perr').textContent = '';
+    if (!ready) { pendingPlay = i; $('#perr').textContent = 'プレーヤーを読んでいます。読めたら流し始めます。'; return; }
+    curIdx = i; cued = -1; cuedKey = ''; $('#perr').textContent = '';
     const r = L[i];
-    const o = { videoId: r.id, startSeconds: r.start || 0 }; if (r.end != null) o.endSeconds = r.end;
-    player.loadVideoById(o);
+    player.loadVideoById(segOpt(r));
     player.setVolume(volOf(r)); if (volOf(r) > 0) player.unMute();
-    $('#now').replaceChildren(document.createTextNode('いま流しているのは '), Object.assign(document.createElement('b'), { textContent: (i + 1) + ' / ' + L.length + ' 本目' }), document.createTextNode('：' + (st.titles[r.id] || r.id) + '（' + fmt(r.start || 0) + '〜' + (r.end != null ? fmt(r.end) : '最後') + '）'));
+    showNow(i);
     render();
   }
   function goNext() {
     if (advancing) return; advancing = true; setTimeout(() => { advancing = false; }, 800);
     const L = list();
     if (curIdx >= 0 && curIdx < L.length - 1) playFrom(curIdx + 1);
-    else { $('#now').textContent = '最後まで流しました（' + L.length + ' 本）。'; curIdx = -1; render(); }
+    else { $('#now').textContent = '最後まで流しました（' + L.length + ' 本）。'; curIdx = -1; cuedKey = ''; render(); }
   }
   $('#playAll').addEventListener('click', () => playFrom(0));
   $('#next').addEventListener('click', () => { if (curIdx < list().length - 1) playFrom(curIdx + 1); });
