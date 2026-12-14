@@ -89,6 +89,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         <button class="pri" id="playAll">▶ 最初から流す</button>
         <button id="prev">⏮ 前</button>
         <button id="next">次 ⏭</button>
+        <label class="note" title="このセットだけの設定。URL にも「&cc=1」で入る"><input type="checkbox" id="ccOn"> 字幕を出す</label>
         <span class="sp"></span>
         <span class="total" id="total"></span>
       </div>
@@ -122,13 +123,16 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
   let st;
   try { st = JSON.parse(localStorage.getItem(KEY)) || DEFAULT; } catch (_) { st = DEFAULT; }
   if (!st.sets || !Object.keys(st.sets).length) st = DEFAULT;
-  st.titles = st.titles || {}; st.durs = st.durs || {};
+  st.titles = st.titles || {}; st.durs = st.durs || {}; st.ccs = st.ccs || {};
   if (!st.sets[st.cur]) st.cur = Object.keys(st.sets)[0];
   // 並びを URL にする形：#s=ID.開始.終了.音量~…（秒。終了が空なら最後まで。音量 100 なら「.音量」を省く）。# の後ろはサーバーに送られない
   const volOf = (r) => (r.vol == null ? 100 : r.vol);
-  const toHash = (L) => '#s=' + L.map((r) => r.id + '.' + (r.start || 0) + '.' + (r.end != null ? r.end : '') + (volOf(r) !== 100 ? '.' + volOf(r) : '')).join('~');
+  // 字幕あり・なしはセットごと（st.ccs[セット名]）。字幕ありのセットだけ URL の最後に「&cc=1」（Mimas と同じ。2026/12/15）
+  const ccOf = () => !!st.ccs[st.cur];
+  const toHash = (L) => '#s=' + L.map((r) => r.id + '.' + (r.start || 0) + '.' + (r.end != null ? r.end : '') + (volOf(r) !== 100 ? '.' + volOf(r) : '')).join('~') + (ccOf() ? '&cc=1' : '');
+  const hashCc = () => /&cc=1$/.test(location.hash);
   const fromHash = () => {
-    const m = location.hash.match(/^#s=([\w.~-]*)$/); if (!m) return null;
+    const m = location.hash.match(/^#s=([\w.~-]*)(?:&cc=[01])?$/); if (!m) return null;
     const L = m[1].split('~').filter(Boolean).map((x) => { const p = x.split('.'); const v = p[3] !== undefined && p[3] !== '' ? Math.max(0, Math.min(100, Math.round(+p[3]))) : 100; return { id: p[0], start: +p[1] || 0, end: p[2] ? +p[2] : null, vol: isNaN(v) ? 100 : v }; })
       .filter((r) => /^[\w-]{11}$/.test(r.id) && r.start >= 0 && (r.end == null || r.end > r.start));
     return L.length ? L : null;
@@ -139,6 +143,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       const same = Object.keys(st.sets).find((k) => JSON.stringify(st.sets[k].map((r) => [r.id, r.start || 0, r.end, volOf(r)])) === JSON.stringify(fromUrl.map((r) => [r.id, r.start, r.end, volOf(r)])));
       if (same) st.cur = same;
       else { let n = 'URL から開いたセット', k = 2; while (st.sets[n]) n = 'URL から開いたセット ' + k++; st.sets[n] = fromUrl; st.cur = n; }
+      if (hashCc()) st.ccs[st.cur] = true; else delete st.ccs[st.cur];   // 「&cc=1」が無い今までのリンクは字幕なし
     }
   }
   // アドレス欄に別のセットの URL を貼って Enter したとき（ページは読み直されない）→ 読み直して、そのセットを開く
@@ -178,6 +183,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
   function renderSets() {
     const sel = $('#setSel');
     sel.replaceChildren(...Object.keys(st.sets).map((k) => new Option(k, k, false, k === st.cur)));
+    $('#ccOn').checked = ccOf();
     $('#setDel').disabled = Object.keys(st.sets).length < 2;
   }
   function render() {
@@ -297,9 +303,31 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
     const L = list(), r = L[i]; if (!r) return;
     $('#now').replaceChildren(document.createTextNode('いま流しているのは '), Object.assign(document.createElement('b'), { textContent: (i + 1) + ' / ' + L.length + ' 本目' }), document.createTextNode('：' + (st.titles[r.id] || r.id) + '（' + fmt(r.start || 0) + '〜' + (r.end != null ? fmt(r.end) : '最後') + '）'));
   }
+  // 字幕：音声と見る人の言語が違うと YouTube が勝手に出す → 区間が流れ始めた最初の 1 回だけ外す（見る人が CC ボタンで出すのは止めない）
+  let capFor = '';
+  function applyCaptions(force) {
+    if (!player) return;
+    const vd = player.getVideoData && player.getVideoData();
+    const key = (vd && vd.video_id || '') + '|' + curIdx + '|' + st.cur;
+    if (!force && key === capFor) return;
+    capFor = key;
+    try {
+      if (ccOf()) {
+        // 読み込むだけでは出ないことがある → 字幕の一覧から 日本語（無ければ最初のもの）を選ぶ
+        player.loadModule('captions');
+        setTimeout(() => { try {
+          const tl = player.getOption('captions', 'tracklist') || [];
+          const t = tl.find((x) => /^ja/.test(x.languageCode)) || tl[0];
+          if (t) player.setOption('captions', 'track', { languageCode: t.languageCode });
+        } catch (_) {} }, 800);
+      }
+      else { player.unloadModule('captions'); player.unloadModule('cc'); }
+    } catch (_) {}
+  }
+  $('#ccOn').addEventListener('change', (e) => { if (e.target.checked) st.ccs[st.cur] = true; else delete st.ccs[st.cur]; save(); applyCaptions(true); });
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('yt', {
-      playerVars: Object.assign({ rel: 0, playsinline: 1 }, location.protocol.startsWith('http') ? { origin: location.origin } : {}),
+      playerVars: Object.assign({ rel: 0, playsinline: 1, cc_load_policy: 0 }, location.protocol.startsWith('http') ? { origin: location.origin } : {}),
       events: {
         onReady: () => {
           ready = true; $('#pmsg').textContent = '「▶ 最初から流す」か、行の ▶ を押してください。';
@@ -308,6 +336,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         onStateChange: (e) => {
           if (e.data === YT.PlayerState.PLAYING) {
             $('#pmsg').hidden = true;
+            applyCaptions(false);
             // 用意しておいた最初の区間を、動画の中の ▶ で流し始めたとき
             if (curIdx < 0 && cued >= 0) { curIdx = cued; cued = -1; cuedKey = ''; $('#perr').textContent = ''; showNow(curIdx); render(); }
             const r = list()[curIdx];
