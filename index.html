@@ -227,12 +227,12 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         x.addEventListener('change', () => {
           const v = parseT(x.value);
           if (!apply(v)) { x.classList.add('bad'); x.title = T('時間は 2:54 か 174 の形。終了は開始より後', 'Use 2:54 or 174. End must be after start'); return; }
-          save(); render();
+          save(); render(); preview(i, /開始|start/.test(lab) ? 'start' : 'end');
         });
         return x;
       };
       // 開始・終了を 1 秒ずつ動かす −／＋（Mimas 0.7 に合わせた。2026/12/15）。終了が「最後」のときは動画の長さから
-      const pm = (txt, lab, fn) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'pm'; x.textContent = txt; x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Clip ' + (i + 1) + ' ' + lab)); x.addEventListener('click', () => { if (fn()) { save(); render(); } }); return x; };
+      const pm = (txt, lab, fn) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'pm'; x.textContent = txt; x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Clip ' + (i + 1) + ' ' + lab)); x.addEventListener('click', () => { if (fn()) { save(); render(); preview(i, /開始|start/.test(lab) ? 'start' : 'end'); } }); return x; };
       const dur = st.durs[r.id];
       ed.append(
         document.createTextNode(T('開始', 'Start')),
@@ -359,6 +359,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         onStateChange: (e) => {
           if (e.data === YT.PlayerState.PLAYING) {
             $('#pmsg').hidden = true;
+            if (pauseNext) { pauseNext = false; player.pauseVideo(); }
             applyCaptions(false);
             // 用意しておいた最初の区間を、動画の中の ▶ で流し始めたとき
             if (curIdx < 0 && cued >= 0) { curIdx = cued; cued = -1; cuedKey = ''; $('#perr').textContent = ''; showNow(curIdx); render(); }
@@ -384,7 +385,28 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       },
     });
   };
+  // 開始・終了を直したら（−／＋・数字）、上の動画をその時刻へ飛んで一時停止（その位置の絵が出る。アプリに合わせた。2026/12/15 伊藤さん）
+  // 別の動画の区間なら、その動画に切り替えてから。終了へ飛ぶときは終わり（endSeconds）を付けずに読み、流し直したら下の見張りで終了の所で次へ
+  let pauseNext = false, noEndFor = -1;
+  function preview(i, which) {
+    if (!ready || !player) return;
+    const r = list()[i]; if (!r) return;
+    const s = r.start || 0, e = r.end != null ? r.end : st.durs[r.id];
+    const at = which === 'start' ? s : (e != null ? e : s);
+    curIdx = i; cued = -1; cuedKey = ''; capFor = '';
+    const o = { videoId: r.id, startSeconds: at };
+    if (which === 'start' && r.end != null) { o.endSeconds = r.end; noEndFor = -1; } else noEndFor = i;
+    pauseNext = true;
+    player.loadVideoById(o); player.setVolume(volOf(r));
+    showNow(i); render();
+  }
+  setInterval(() => {
+    if (noEndFor < 0 || noEndFor !== curIdx || !player || !player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+    const r = list()[curIdx]; if (!r || r.end == null) return;
+    if (player.getCurrentTime() >= r.end) { noEndFor = -1; goNext(); }
+  }, 250);
   function playFrom(i) {
+    noEndFor = -1; pauseNext = false;
     const L = list(); if (!L[i]) return;
     if (!ready) { pendingPlay = i; $('#perr').textContent = T('プレーヤーを読んでいます。読めたら流し始めます。', 'Loading player…'); return; }
     curIdx = i; cued = -1; cuedKey = ''; $('#perr').textContent = '';
