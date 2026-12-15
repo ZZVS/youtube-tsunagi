@@ -312,13 +312,16 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
   // ---- プレーヤー ----
   // 開いた直後は動画の中の ▶ が効かなかった → 止まっているときは最初の区間を cueVideoById で用意しておく（Mimas の cueFirst と同じ。2026/12/12）
   let player = null, ready = false, advancing = false, cued = -1, cuedKey = '', pendingPlay = -1;
-  const segOpt = (r) => { const o = { videoId: r.id, startSeconds: r.start || 0 }; if (r.end != null) o.endSeconds = r.end; return o; };
+  // 終わりは endSeconds で渡さず、下の見張り（0.25 秒ごと）で次へ。終了を直しても読み込み直さなくてよいように（2026/12/15）
+  const segOpt = (r) => ({ videoId: r.id, startSeconds: r.start || 0 });
+  const loadedId = () => { try { const vd = player && player.getVideoData && player.getVideoData(); return vd && vd.video_id || ''; } catch (_) { return ''; } };
   function cueFirst() {
     if (!ready || curIdx >= 0) return;
     const L = list(); if (!L.length) { cued = -1; cuedKey = ''; return; }
     const key = st.cur + '|' + L[0].id + '.' + (L[0].start || 0) + '.' + L[0].end;
     if (key === cuedKey) return;
-    cued = 0; cuedKey = key;
+    const same = cued === 0 && loadedId() === L[0].id; cued = 0; cuedKey = key;
+    if (same) return;   // 同じ動画なら用意し直さない（読み込み直すと広告がまた出る）
     player.cueVideoById(segOpt(L[0])); player.setVolume(volOf(L[0]));
     $('#pmsg').hidden = true;
   }
@@ -386,27 +389,33 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
     });
   };
   // 開始・終了を直したら（−／＋・数字）、上の動画をその時刻へ飛んで一時停止（その位置の絵が出る。アプリに合わせた。2026/12/15 伊藤さん）
-  // 別の動画の区間なら、その動画に切り替えてから。終了へ飛ぶときは終わり（endSeconds）を付けずに読み、流し直したら下の見張りで終了の所で次へ
-  let pauseNext = false, noEndFor = -1;
+  // 同じ動画なら seekTo だけ（読み込み直すと YouTube の広告がまた流れる）。別の動画の行のときだけ読み込む
+  let pauseNext = false;
   function preview(i, which) {
     if (!ready || !player) return;
     const r = list()[i]; if (!r) return;
     const s = r.start || 0, e = r.end != null ? r.end : st.durs[r.id];
     const at = which === 'start' ? s : (e != null ? e : s);
-    curIdx = i; cued = -1; cuedKey = ''; capFor = '';
-    const o = { videoId: r.id, startSeconds: at };
-    if (which === 'start' && r.end != null) { o.endSeconds = r.end; noEndFor = -1; } else noEndFor = i;
-    pauseNext = true;
-    player.loadVideoById(o); player.setVolume(volOf(r));
+    curIdx = i; cued = -1; cuedKey = '';
+    if (loadedId() === r.id) {
+      const ps = player.getPlayerState();
+      player.seekTo(at, true);
+      if (ps === YT.PlayerState.PLAYING) player.pauseVideo();
+      else if (ps !== YT.PlayerState.PAUSED) pauseNext = true;   // 用意しただけ・終わった後は seekTo で流れ始める → 流れたらすぐ止める
+    } else {
+      capFor = ''; pauseNext = true;
+      player.loadVideoById({ videoId: r.id, startSeconds: at });
+    }
+    player.setVolume(volOf(r));
     showNow(i); render();
   }
   setInterval(() => {
-    if (noEndFor < 0 || noEndFor !== curIdx || !player || !player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
-    const r = list()[curIdx]; if (!r || r.end == null) return;
-    if (player.getCurrentTime() >= r.end) { noEndFor = -1; goNext(); }
+    if (curIdx < 0 || !player || !player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+    const r = list()[curIdx]; if (!r || r.end == null || loadedId() !== r.id) return;
+    if (player.getCurrentTime() >= r.end - 0.1) goNext();
   }, 250);
   function playFrom(i) {
-    noEndFor = -1; pauseNext = false;
+    pauseNext = false;
     const L = list(); if (!L[i]) return;
     if (!ready) { pendingPlay = i; $('#perr').textContent = T('プレーヤーを読んでいます。読めたら流し始めます。', 'Loading player…'); return; }
     curIdx = i; cued = -1; cuedKey = ''; $('#perr').textContent = '';
