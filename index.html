@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YouTube つなぎ合わせ</title>
 <style>
-/* 左にプレーヤー、右に区間の並び。スタートページと同じカード風 */
+/* 左にプレーヤー、右に動画の並び。スタートページと同じカード風 */
 :root {
   --bg: #f3f4f6; --card: #ffffff; --fg: #1d2330; --muted: #667085; --line: #e2e5ea;
   --accent: #c4161c; --now: #fff1f0; --bad: #c2362f;
@@ -74,7 +74,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
 <div class="wrap">
   <header>
     <h1 data-en="YouTube Video Medley">YouTube つなぎ合わせ</h1>
-    <span class="sub" data-en="Plays only the parts you choose, one after another (in the YouTube player; nothing is downloaded)">決めた区間だけを、順番に続けて流す（動画は落とさず、YouTube のプレーヤーで流す）</span>
+    <span class="sub" data-en="Plays only the parts you choose, one after another (in the YouTube player; nothing is downloaded)">動画の決めた所だけを、順番に続けて流す（動画は落とさず、YouTube のプレーヤーで流す）</span>
     <span class="sp"></span>
     <div class="sets">
       <label for="setSel" class="note" data-en="Set">セット</label>
@@ -106,7 +106,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       <h2><span data-en="Videos">動画の並び</span> <span class="note" data-en="(Edit here: start, end and volume in each row; ↑↓ to reorder; × to remove)">（ここで直せます。開始・終了・音量は行の中、順番は ↑↓、消すのは ×）</span></h2>
       <div class="rows" id="rows"></div>
       <div class="addbox">
-      <h3 data-en="+ Add a clip">＋ 区間を足す</h3>
+      <h3 data-en="+ Add video">＋ 動画を足す</h3>
       <form class="add" id="addForm" autocomplete="off" style="margin-top:0">
         <input id="aUrl" data-en-ph="YouTube URL (t= sets the start)" placeholder="YouTube の URL（t= 付きなら開始もそれ）" aria-label="URL">
         <input id="aStart" data-en-ph="Start e.g. 2:54" placeholder="開始 0:00" aria-label="開始">
@@ -228,7 +228,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       const ed = document.createElement('div'); ed.className = 'ed';
       const tm = (val, ph, lab, apply) => {
         const x = Object.assign(document.createElement('input'), { className: 'tm', value: val, placeholder: ph });
-        x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Clip ' + (i + 1) + ' ' + lab));
+        x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Video ' + (i + 1) + ' ' + lab));
         x.addEventListener('change', () => {
           const v = parseT(x.value);
           if (!apply(v)) { x.classList.add('bad'); x.title = T('時間は 2:54 か 174 の形。終了は開始より後', 'Use 2:54 or 174. End must be after start'); return; }
@@ -237,7 +237,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         return x;
       };
       // 開始・終了を 1 秒ずつ動かす −／＋（Mimas 0.7 に合わせた。2026/12/15）。終了が「最後」のときは動画の長さから
-      const pm = (txt, lab, fn) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'pm'; x.textContent = txt; x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Clip ' + (i + 1) + ' ' + lab)); x.addEventListener('click', () => { if (fn()) { save(); render(); preview(i, /開始|start/.test(lab) ? 'start' : 'end'); } }); return x; };
+      const pm = (txt, lab, fn) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'pm'; x.textContent = txt; x.setAttribute('aria-label', T((i + 1) + ' 本目の' + lab, 'Video ' + (i + 1) + ' ' + lab)); x.addEventListener('click', () => { if (fn()) { save(); render(); preview(i, /開始|start/.test(lab) ? 'start' : 'end'); } }); return x; };
       const dur = st.durs[r.id];
       ed.append(
         document.createTextNode(T('開始', 'Start')),
@@ -251,7 +251,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       );
       const vol = document.createElement('label'); vol.className = 'vol';
       const vr = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, step: 5, value: volOf(r) });
-      vr.setAttribute('aria-label', T((i + 1) + ' 本目の音量', 'Clip ' + (i + 1) + ' volume'));
+      vr.setAttribute('aria-label', T((i + 1) + ' 本目の音量', 'Video ' + (i + 1) + ' volume'));
       const vv = Object.assign(document.createElement('span'), { className: 'vv', textContent: volOf(r) });
       vr.addEventListener('input', () => { r.vol = +vr.value; vv.textContent = vr.value; if (i === curIdx && ready) player.setVolume(r.vol); });
       vr.addEventListener('change', () => save());
@@ -259,9 +259,9 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
       ed.append(vol);
       row.append(n, mid, b, ed); return row;
     }));
-    if (!L.length) { const e = document.createElement('p'); e.className = 'note'; e.textContent = T('まだ区間がありません。下の欄に YouTube の URL と、開始・終了の時間を入れて「足す」を押してください。並べた区間が順番に続けて流れます。', 'No clips yet. Enter a YouTube URL with start and end times below and press "Add". The clips play one after another.'); $('#rows').replaceChildren(e); }
+    if (!L.length) { const e = document.createElement('p'); e.className = 'note'; e.textContent = T('まだ動画がありません。下の欄に YouTube の URL と、開始・終了の時間を入れて「足す」を押してください。並べた動画が順番に続けて流れます。', 'No videos yet. Enter a YouTube URL with start and end times below and press "Add". The videos play one after another.'); $('#rows').replaceChildren(e); }
     const lens = L.map(segLen), known = lens.filter((x) => x != null);
-    $('#total').textContent = T(L.length + ' 本・合計 ', L.length + (L.length === 1 ? ' clip · Total ' : ' clips · Total ')) + fmt(known.reduce((a, x) => a + x, 0)) + (known.length < L.length ? T(' ＋（長さが分からない分 ' + (L.length - known.length) + ' 本）', ' +?') : '');
+    $('#total').textContent = T(L.length + ' 本・合計 ', L.length + (L.length === 1 ? ' video · Total ' : ' videos · Total ')) + fmt(known.reduce((a, x) => a + x, 0)) + (known.length < L.length ? T(' ＋（長さが分からない分 ' + (L.length - known.length) + ' 本）', ' +?') : '');
     cueFirst();
     $('#prev').disabled = curIdx <= 0; $('#next').disabled = curIdx < 0 || curIdx >= L.length - 1;
   }
@@ -281,7 +281,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
 
   $('#share').addEventListener('click', () => {
     const L = list();
-    if (!L.length) { $('#aerr').textContent = T('並びが空です。先に区間を足してください。', 'No clips to share. Add a clip first.'); return; }
+    if (!L.length) { $('#aerr').textContent = T('並びが空です。先に動画を足してください。', 'No videos to share. Add a video first.'); return; }
     const url = location.origin + location.pathname + toHash(L);
     history.replaceState(null, '', toHash(L));
     const done = () => { $('#aerr').textContent = ''; $('#now').textContent = T('この並びの URL をコピーしました。ほかの PC・スマホで開くと同じ並びが出ます。', 'Copied the URL of this set. Open it on another PC or phone to get the same list.'); };
@@ -387,7 +387,7 @@ input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-r
         },
         onError: (e) => {
           const why = (EN ? { 2: 'The video ID is not valid', 5: 'This video can\'t be played here', 100: 'Video not found (deleted or private)', 101: 'The uploader doesn\'t allow this video to be played in other apps', 150: 'The uploader doesn\'t allow this video to be played in other apps', 153: 'The player couldn\'t verify this page (error 153)' } : { 2: 'URL が正しくない', 5: 'このプレーヤーで流せない', 100: '動画が見つからない（消された・非公開）', 101: '持ち主が埋め込みを許していない', 150: '持ち主が埋め込みを許していない', 153: 'ブラウザがこのページの場所（file://）を YouTube に伝えられない' })[e.data] || (T('エラー ', 'error ') + e.data);
-          $('#perr').textContent = T((curIdx + 1) + ' 本目を流せませんでした：' + why + '。3 秒後に次へ進みます。', 'Clip ' + (curIdx + 1) + ': ' + why + '. Moving to the next one.');
+          $('#perr').textContent = T((curIdx + 1) + ' 本目を流せませんでした：' + why + '。3 秒後に次へ進みます。', 'Video ' + (curIdx + 1) + ': ' + why + '. Moving to the next one.');
           setTimeout(goNext, 3000);
         },
       },
